@@ -175,7 +175,7 @@ if search:
 if df.empty:
     st.warning("No data available — try rerunning or check your internet connection to Yahoo Finance.")
 else:
-    st.dataframe(df.set_index("Ticker"), width=None)
+    st.dataframe(df.set_index("Ticker"), width="stretch")
 
 # Download Buttons
 st.subheader("⬇️ Download Data")
@@ -184,9 +184,9 @@ if not df.empty:
     csv = df.to_csv(index=False).encode('utf-8')
     excel_bytes = to_excel_bytes(df)
     with col1:
-        st.download_button("📥 Download as CSV", data=csv, file_name="nifty50_metrics.csv", mime="text/csv", width=None)
+        st.download_button("📥 Download as CSV", data=csv, file_name="nifty50_metrics.csv", mime="text/csv", width="stretch")
     with col2:
-        st.download_button("📊 Download as Excel", data=excel_bytes, file_name="nifty50_metrics.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", width=None)
+        st.download_button("📊 Download as Excel", data=excel_bytes, file_name="nifty50_metrics.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", width="stretch")
 
 # Plotting section
 st.subheader("📈 Visualize Metrics")
