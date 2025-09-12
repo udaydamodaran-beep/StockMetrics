@@ -71,14 +71,16 @@ def _first_numeric_series(df_or_series):
 
 
 def get_adj_close(ticker, start):
-    data = yf.download(ticker, start=start, progress=False, auto_adjust=True)
-    if data is None or (hasattr(data, 'empty') and data.empty):
+    try:
+        data = yf.download(ticker, start=start, progress=False, auto_adjust=True)
+        if data is None or (hasattr(data, 'empty') and data.empty):
+            return pd.Series(dtype=float)
+        return _first_numeric_series(data)
+    except Exception:
         return pd.Series(dtype=float)
-    return _first_numeric_series(data)
 
 
 def to_excel_bytes(df):
-    from io import BytesIO
     output = BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         df.to_excel(writer, index=False)
@@ -93,18 +95,17 @@ def compute_metrics():
     results = []
 
     for t in tickers:
-        try:
-            s = get_adj_close(t, start=start_5y)
-            s = _first_numeric_series(s).dropna()
-            if s.empty:
-                continue
+        s = get_adj_close(t, start=start_5y).dropna()
+        if s.empty:
+            continue  # silently skip failed tickers
 
+        try:
             r = np.log(s / s.shift(1)).dropna()
             idx_r = np.log(index_series / index_series.shift(1)).dropna()
 
             joined = pd.concat([r, idx_r], axis=1, join='inner').dropna()
             if joined.shape[1] < 2:
-                raise ValueError("Insufficient overlapping returns with index")
+                continue  # skip if not enough data
 
             stock_col = joined.columns[0]
             index_col = joined.columns[1]
@@ -149,9 +150,8 @@ def compute_metrics():
                 "Beta": float(beta) if not pd.isna(beta) else np.nan,
                 "R²": float(r2) if not pd.isna(r2) else np.nan
             })
-        except Exception as e:
-            st.warning(f"⚠️ Error processing {t}: {e}")
-            continue
+        except Exception:
+            continue  # skip any calculation errors
 
     df = pd.DataFrame(results)
     numeric_cols = ["Return 1Y %","Return 2Y %","Return 5Y %","Volatility %","Beta","R²"]
@@ -175,7 +175,7 @@ if search:
 if df.empty:
     st.warning("No data available — try rerunning or check your internet connection to Yahoo Finance.")
 else:
-    st.dataframe(df.set_index("Ticker"), use_container_width=True)
+    st.dataframe(df.set_index("Ticker"), width=None)
 
 # Download Buttons
 st.subheader("⬇️ Download Data")
@@ -184,10 +184,20 @@ if not df.empty:
     csv = df.to_csv(index=False).encode('utf-8')
     excel_bytes = to_excel_bytes(df)
     with col1:
-        st.download_button("📥 Download as CSV", data=csv, file_name="nifty50_metrics.csv", mime="text/csv", use_container_width=True)
+        st.download_button("📥 Download as CSV", data=csv, file_name="nifty50_metrics.csv", mime="text/csv", width=None)
     with col2:
-        st.download_button("📊 Download as Excel", data=excel_bytes, file_name="nifty50_metrics.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
+        st.download_button("📊 Download as Excel", data=excel_bytes, file_name="nifty50_metrics.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", width=None)
 
 # Plotting section
 st.subheader("📈 Visualize Metrics")
-numeric_cols = ["Return 1Y %","Return 2Y %","Return 5Y %","Volatility %
+numeric_cols = ["Return 1Y %","Return 2Y %","Return 5Y %","Volatility %","Beta","R²"]
+metric_choice = st.selectbox("Choose metric to plot", numeric_cols)
+
+if not df.empty:
+    fig = px.bar(df.sort_values(metric_choice, ascending=False), x="Ticker", y=metric_choice, title=f"NIFTY50 Stocks - {metric_choice}", color=metric_choice, height=500)
+    st.plotly_chart(fig, use_container_width=True)
+else:
+    st.info("No data to plot.")
+
+st.markdown("---")
+st.caption("Built with ❤️ in Streamlit. Data source: Yahoo Finance.")
