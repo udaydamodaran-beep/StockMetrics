@@ -1,198 +1,120 @@
 import streamlit as st
-import yfinance as yf
 import pandas as pd
-import numpy as np
-from statsmodels.regression.linear_model import OLS
-from statsmodels.tools import add_constant
-from datetime import datetime
 import plotly.express as px
-from io import BytesIO
-import os
+import yfinance as yf
+import io
 
-# -------------------------------
-# Config & Setup
-# -------------------------------
-st.set_page_config(page_title="NIFTY50 Explorer", page_icon="📈", layout="wide")
+st.set_page_config(page_title="Nifty 50 Dashboard", layout="wide")
 
-st.title("📊 NIFTY 50 Stock Metrics Dashboard")
-st.markdown("Explore historical returns, volatility, beta and R² of NIFTY 50 stocks vs the NIFTY index.")
+st.title("📊 Nifty 50 Dashboard")
+st.caption("Developed by Uday Damodaran for Pedagogical Purposes")
 
-# Subtle credit line
-st.markdown("<p style='font-size:0.8em; color:gray;'>Developed by Uday Damodaran for Pedagogical Purposes</p>", unsafe_allow_html=True)
+# ------------------------
+# File paths
+# ------------------------
+CSV_FILE = "nifty50_data.csv"
 
-# Metric explanations
-with st.expander("ℹ️ What do these metrics mean?"):
-    st.markdown("""
-    - **Return (1Y, 2Y, 5Y %)**: The annualized percentage return over the past 1, 2, or 5 years.
-    - **Volatility %**: The standard deviation of daily returns annualized (higher = more risk/uncertainty).
-    - **Beta**: Measures how sensitive the stock is to NIFTY movements. 
-        - Beta > 1 → stock moves more than the index.
-        - Beta < 1 → stock moves less than the index.
-    - **R²**: The goodness-of-fit of the regression with NIFTY. Closer to 1 means the index explains most of the stock’s moves.
-    """)
+# ------------------------
+# Load existing data
+# ------------------------
+@st.cache_data
+def load_data():
+    return pd.read_csv(CSV_FILE)
 
-# List of tickers (NSE Yahoo Finance format)
-tickers = [
- "ADANIENT.NS","ADANIPORTS.NS","APOLLOHOSP.NS","ASIANPAINT.NS","AXISBANK.NS",
- "BAJAJ-AUTO.NS","BAJFINANCE.NS","BAJAJFINSV.NS","BEL.NS","BHARTIARTL.NS",
- "BRITANNIA.NS","CIPLA.NS","COALINDIA.NS","DIVISLAB.NS","DRREDDY.NS",
- "EICHERMOT.NS","GRASIM.NS","HCLTECH.NS","HDFCBANK.NS","HDFCLIFE.NS",
- "HEROMOTOCO.NS","HINDALCO.NS","HINDUNILVR.NS","ICICIBANK.NS","INDUSINDBK.NS",
- "INFY.NS","ITC.NS","JSWSTEEL.NS","KOTAKBANK.NS","LT.NS",
- "M&M.NS","MARUTI.NS","NESTLEIND.NS","NTPC.NS","ONGC.NS",
- "POWERGRID.NS","RELIANCE.NS","SBIN.NS","SHREECEM.NS","SUNPHARMA.NS",
- "TCS.NS","TATAMOTORS.NS","TATASTEEL.NS","TECHM.NS","TITAN.NS",
- "ULTRATECH.NS","UPL.NS","WIPRO.NS"
+df = load_data()
+
+# ------------------------
+# Refresh data from Yahoo
+# ------------------------
+NIFTY50_TICKERS = [
+    "RELIANCE.NS","TCS.NS","HDFCBANK.NS","ICICIBANK.NS","INFY.NS","HINDUNILVR.NS",
+    "ITC.NS","KOTAKBANK.NS","LT.NS","SBIN.NS","BHARTIARTL.NS","BAJFINANCE.NS",
+    "ASIANPAINT.NS","AXISBANK.NS","MARUTI.NS","SUNPHARMA.NS","ULTRACEMCO.NS",
+    "NTPC.NS","TITAN.NS","NESTLEIND.NS","WIPRO.NS","ONGC.NS","TATAMOTORS.NS",
+    "POWERGRID.NS","HCLTECH.NS","ADANIENT.NS","JSWSTEEL.NS","COALINDIA.NS",
+    "BAJAJFINSV.NS","GRASIM.NS","ADANIPORTS.NS","TECHM.NS","CIPLA.NS","HDFCLIFE.NS",
+    "DRREDDY.NS","SBILIFE.NS","BRITANNIA.NS","TATASTEEL.NS","HEROMOTOCO.NS",
+    "BPCL.NS","APOLLOHOSP.NS","HINDALCO.NS","DIVISLAB.NS","EICHERMOT.NS",
+    "BAJAJ-AUTO.NS","SHREECEM.NS","INDUSINDBK.NS","M&M.NS","ONGC.NS","LTIM.NS"
 ]
 
-index_ticker = "^NSEI"  # NIFTY index
-
-DATA_FILE = "nifty50_data.csv"  # fallback file for Streamlit Cloud
-
-# -------------------------------
-# Helper functions
-# -------------------------------
-def _first_numeric_series(df_or_series):
-    if isinstance(df_or_series, pd.Series):
-        return df_or_series
-    if isinstance(df_or_series, pd.DataFrame):
-        cols = df_or_series.columns
-        if isinstance(cols, pd.MultiIndex):
-            for col in cols:
-                if 'close' in str(col).lower():
-                    return df_or_series[col]
-            for col in cols:
-                if pd.api.types.is_numeric_dtype(df_or_series[col]):
-                    return df_or_series[col]
-        else:
-            if 'Close' in df_or_series.columns:
-                return df_or_series['Close']
-            for col in df_or_series.columns:
-                if pd.api.types.is_numeric_dtype(df_or_series[col]):
-                    return df_or_series[col]
-    return pd.Series(dtype=float)
-
-
-def get_adj_close(ticker, start):
-    try:
-        data = yf.download(ticker, start=start, progress=False, auto_adjust=True, threads=False)
-        if data is None or data.empty:
-            return pd.Series(dtype=float)
-        return _first_numeric_series(data)
-    except Exception:
-        return pd.Series(dtype=float)
-
-
-def to_excel_bytes(df):
-    output = BytesIO()
-    with pd.ExcelWriter(output, engine='openpyxl') as writer:
-        df.to_excel(writer, index=False)
-    return output.getvalue()
-
-@st.cache_data(ttl=21600, show_spinner=True)
-def compute_metrics():
-    today = pd.Timestamp.today().normalize()
-    start_5y = today - pd.DateOffset(years=6)
-
-    index_series = get_adj_close(index_ticker, start=start_5y).dropna()
-    results = []
-
-    for t in tickers:
-        s = get_adj_close(t, start=start_5y).dropna()
-        if s.empty:
-            continue
-
+@st.cache_data
+def fetch_live_data():
+    returns_data = []
+    for ticker in NIFTY50_TICKERS:
         try:
-            r = np.log(s / s.shift(1)).dropna()
-            idx_r = np.log(index_series / index_series.shift(1)).dropna()
-
-            joined = pd.concat([r, idx_r], axis=1, join='inner').dropna()
-            if joined.shape[1] < 2:
+            stock = yf.Ticker(ticker)
+            hist = stock.history(period="5y")["Close"]
+            if len(hist) < 250:  # skip if not enough data
                 continue
+            daily_returns = hist.pct_change().dropna()
 
-            joined.columns = ['stock', 'index']
-            ANN = 252
-            vol_ann = joined['stock'].std() * np.sqrt(ANN)
+            metrics = {
+                "Ticker": ticker,
+                "1Y Return %": (hist[-252] and (hist.iloc[-1]/hist.iloc[-252]-1)*100) if len(hist) >= 252 else None,
+                "2Y Return %": (hist[-504] and (hist.iloc[-1]/hist.iloc[-504]-1)*100) if len(hist) >= 504 else None,
+                "5Y Return %": (hist[-1260] and (hist.iloc[-1]/hist.iloc[-1260]-1)*100) if len(hist) >= 1260 else None,
+                "Volatility %": daily_returns.std() * (252**0.5) * 100
+            }
+            returns_data.append(metrics)
+        except Exception as e:
+            print(f"Error for {ticker}: {e}")
+    return pd.DataFrame(returns_data)
 
-            def ann_return(series, years):
-                end = series.index.max()
-                start = end - pd.DateOffset(years=years)
-                series_window = series[series.index >= start]
-                if series_window.empty:
-                    return np.nan
-                start_price = series_window.iloc[0]
-                end_price = series.iloc[-1]
-                if start_price == 0:
-                    return np.nan
-                return float((end_price / start_price)**(1/years) - 1)
-
-            r_1y = ann_return(s, 1)
-            r_2y = ann_return(s, 2)
-            r_5y = ann_return(s, 5)
-
-            Y = joined['stock']
-            X = add_constant(joined['index'])
-            model = OLS(Y, X).fit()
-            beta = model.params.get('index', np.nan)
-            r2 = model.rsquared
-
-            results.append({
-                "Ticker": t,
-                "Return 1Y %": r_1y * 100 if not pd.isna(r_1y) else np.nan,
-                "Return 2Y %": r_2y * 100 if not pd.isna(r_2y) else np.nan,
-                "Return 5Y %": r_5y * 100 if not pd.isna(r_5y) else np.nan,
-                "Volatility %": float(vol_ann * 100) if not pd.isna(vol_ann) else np.nan,
-                "Beta": float(beta) if not pd.isna(beta) else np.nan,
-                "R²": float(r2) if not pd.isna(r2) else np.nan
-            })
-        except Exception:
-            continue
-
-    df = pd.DataFrame(results)
-    numeric_cols = ["Return 1Y %","Return 2Y %","Return 5Y %","Volatility %","Beta","R²"]
-    if not df.empty:
-        df[numeric_cols] = df[numeric_cols].apply(pd.to_numeric, errors="coerce")
-    return df
-
-# -------------------------------
-# Main App
-# -------------------------------
-try:
-    df = compute_metrics()
-    if df.empty and os.path.exists(DATA_FILE):
-        df = pd.read_csv(DATA_FILE)
-except Exception:
-    if os.path.exists(DATA_FILE):
-        df = pd.read_csv(DATA_FILE)
+if st.button("🔄 Refresh Data from Yahoo Finance"):
+    live_df = fetch_live_data()
+    if not live_df.empty:
+        live_df.to_csv(CSV_FILE, index=False)
+        st.success("Data refreshed and saved to CSV ✅. Reloading…")
+        st.cache_data.clear()
+        st.experimental_rerun()
     else:
-        df = pd.DataFrame()
+        st.error("Failed to fetch live data. Using CSV fallback.")
 
-if df.empty:
-    st.warning("No stock data could be fetched. Please check your internet connection or upload a pre-downloaded CSV.")
-else:
-    st.dataframe(df.set_index("Ticker"), width="stretch")
+# ------------------------
+# Sidebar filters
+# ------------------------
+st.sidebar.header("Filters")
+metric_choice = st.sidebar.selectbox(
+    "Select Metric to Sort", ["1Y Return %", "2Y Return %", "5Y Return %", "Volatility %"]
+)
 
-# Download Buttons
-st.subheader("⬇️ Download Data")
-col1, col2 = st.columns(2)
-if not df.empty:
-    csv = df.to_csv(index=False).encode('utf-8')
-    excel_bytes = to_excel_bytes(df)
-    with col1:
-        st.download_button("📥 Download as CSV", data=csv, file_name="nifty50_metrics.csv", mime="text/csv", width="stretch")
-    with col2:
-        st.download_button("📊 Download as Excel", data=excel_bytes, file_name="nifty50_metrics.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", width="stretch")
+# ------------------------
+# Display chart
+# ------------------------
+st.subheader(f"Nifty 50 – Sorted by {metric_choice}")
+fig = px.bar(
+    df.sort_values(metric_choice, ascending=False),
+    x="Ticker", y=metric_choice,
+    title=f"Nifty 50 Stocks by {metric_choice}",
+    labels={metric_choice: metric_choice, "Ticker": "Stock"},
+    color=metric_choice
+)
+st.plotly_chart(fig, use_container_width=True)
 
-# Plotting
-st.subheader("📈 Visualize Metrics")
-numeric_cols = ["Return 1Y %","Return 2Y %","Return 5Y %","Volatility %","Beta","R²"]
-metric_choice = st.selectbox("Choose metric to plot", numeric_cols)
+# ------------------------
+# Display data table
+# ------------------------
+st.dataframe(df.set_index("Ticker"), use_container_width=True)
 
-if not df.empty:
-    fig = px.bar(df.sort_values(metric_choice, ascending=False), x="Ticker", y=metric_choice, title=f"NIFTY50 Stocks - {metric_choice}", color=metric_choice, height=500)
-    st.plotly_chart(fig, use_container_width=True)
-else:
-    st.info("No data to plot.")
+# ------------------------
+# Download buttons
+# ------------------------
+csv_buffer = io.StringIO()
+df.to_csv(csv_buffer, index=False)
+st.download_button(
+    label="📥 Download CSV",
+    data=csv_buffer.getvalue(),
+    file_name="nifty50_data.csv",
+    mime="text/csv",
+)
 
-st.markdown("---")
-st.caption("Built with ❤️ in Streamlit. Data source: Yahoo Finance.")
+excel_buffer = io.BytesIO()
+with pd.ExcelWriter(excel_buffer, engine="openpyxl") as writer:
+    df.to_excel(writer, index=False, sheet_name="Nifty50")
+st.download_button(
+    label="📥 Download Excel",
+    data=excel_buffer.getvalue(),
+    file_name="nifty50_data.xlsx",
+    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+)
