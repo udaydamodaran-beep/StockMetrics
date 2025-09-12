@@ -35,7 +35,7 @@ NIFTY50_TICKERS = [
     "BAJAJFINSV.NS","GRASIM.NS","ADANIPORTS.NS","TECHM.NS","CIPLA.NS","HDFCLIFE.NS",
     "DRREDDY.NS","SBILIFE.NS","BRITANNIA.NS","TATASTEEL.NS","HEROMOTOCO.NS",
     "BPCL.NS","APOLLOHOSP.NS","HINDALCO.NS","DIVISLAB.NS","EICHERMOT.NS",
-    "BAJAJ-AUTO.NS","SHREECEM.NS","INDUSINDBK.NS","M&M.NS","ONGC.NS","LTIM.NS"
+    "BAJAJ-AUTO.NS","SHREECEM.NS","INDUSINDBK.NS","M&M.NS","LTIM.NS"
 ]
 
 @st.cache_data
@@ -45,15 +45,15 @@ def fetch_live_data():
         try:
             stock = yf.Ticker(ticker)
             hist = stock.history(period="5y")["Close"]
-            if len(hist) < 250:  # skip if not enough data
+            if len(hist) < 250:
                 continue
             daily_returns = hist.pct_change().dropna()
 
             metrics = {
                 "Ticker": ticker,
-                "1Y Return %": (hist[-252] and (hist.iloc[-1]/hist.iloc[-252]-1)*100) if len(hist) >= 252 else None,
-                "2Y Return %": (hist[-504] and (hist.iloc[-1]/hist.iloc[-504]-1)*100) if len(hist) >= 504 else None,
-                "5Y Return %": (hist[-1260] and (hist.iloc[-1]/hist.iloc[-1260]-1)*100) if len(hist) >= 1260 else None,
+                "1Y Return %": (hist.iloc[-1] / hist.iloc[-252] - 1) * 100 if len(hist) >= 252 else None,
+                "2Y Return %": (hist.iloc[-1] / hist.iloc[-504] - 1) * 100 if len(hist) >= 504 else None,
+                "5Y Return %": (hist.iloc[-1] / hist.iloc[-1260] - 1) * 100 if len(hist) >= 1260 else None,
                 "Volatility %": daily_returns.std() * (252**0.5) * 100
             }
             returns_data.append(metrics)
