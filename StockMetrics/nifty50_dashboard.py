@@ -7,6 +7,7 @@ from statsmodels.tools import add_constant
 from datetime import datetime
 import plotly.express as px
 from io import BytesIO
+import os
 
 # -------------------------------
 # Config & Setup
@@ -46,6 +47,8 @@ tickers = [
 
 index_ticker = "^NSEI"  # NIFTY index
 
+DATA_FILE = "nifty50_data.csv"  # fallback file for Streamlit Cloud
+
 # -------------------------------
 # Helper functions
 # -------------------------------
@@ -72,8 +75,8 @@ def _first_numeric_series(df_or_series):
 
 def get_adj_close(ticker, start):
     try:
-        data = yf.download(ticker, start=start, progress=False, auto_adjust=True)
-        if data is None or (hasattr(data, 'empty') and data.empty):
+        data = yf.download(ticker, start=start, progress=False, auto_adjust=True, threads=False)
+        if data is None or data.empty:
             return pd.Series(dtype=float)
         return _first_numeric_series(data)
     except Exception:
@@ -86,7 +89,7 @@ def to_excel_bytes(df):
         df.to_excel(writer, index=False)
     return output.getvalue()
 
-@st.cache_data(show_spinner=True)
+@st.cache_data(ttl=21600, show_spinner=True)
 def compute_metrics():
     today = pd.Timestamp.today().normalize()
     start_5y = today - pd.DateOffset(years=6)
@@ -97,7 +100,7 @@ def compute_metrics():
     for t in tickers:
         s = get_adj_close(t, start=start_5y).dropna()
         if s.empty:
-            continue  # silently skip failed tickers
+            continue
 
         try:
             r = np.log(s / s.shift(1)).dropna()
@@ -105,13 +108,9 @@ def compute_metrics():
 
             joined = pd.concat([r, idx_r], axis=1, join='inner').dropna()
             if joined.shape[1] < 2:
-                continue  # skip if not enough data
+                continue
 
-            stock_col = joined.columns[0]
-            index_col = joined.columns[1]
-            joined = joined[[stock_col, index_col]]
             joined.columns = ['stock', 'index']
-
             ANN = 252
             vol_ann = joined['stock'].std() * np.sqrt(ANN)
 
@@ -123,10 +122,6 @@ def compute_metrics():
                     return np.nan
                 start_price = series_window.iloc[0]
                 end_price = series.iloc[-1]
-                if isinstance(start_price, (pd.Series, np.ndarray)):
-                    start_price = np.asarray(start_price).flatten()[0]
-                if isinstance(end_price, (pd.Series, np.ndarray)):
-                    end_price = np.asarray(end_price).flatten()[0]
                 if start_price == 0:
                     return np.nan
                 return float((end_price / start_price)**(1/years) - 1)
@@ -151,7 +146,7 @@ def compute_metrics():
                 "R²": float(r2) if not pd.isna(r2) else np.nan
             })
         except Exception:
-            continue  # skip any calculation errors
+            continue
 
     df = pd.DataFrame(results)
     numeric_cols = ["Return 1Y %","Return 2Y %","Return 5Y %","Volatility %","Beta","R²"]
@@ -162,18 +157,18 @@ def compute_metrics():
 # -------------------------------
 # Main App
 # -------------------------------
-with st.spinner("Fetching data & computing metrics... This may take a minute."):
+try:
     df = compute_metrics()
-
-st.success("Data loaded!")
-
-st.sidebar.header("🔍 Filters")
-search = st.sidebar.text_input("Search ticker (e.g. INFY)")
-if search:
-    df = df[df['Ticker'].str.contains(search.upper(), na=False)]
+    if df.empty and os.path.exists(DATA_FILE):
+        df = pd.read_csv(DATA_FILE)
+except Exception:
+    if os.path.exists(DATA_FILE):
+        df = pd.read_csv(DATA_FILE)
+    else:
+        df = pd.DataFrame()
 
 if df.empty:
-    st.warning("No data available — try rerunning or check your internet connection to Yahoo Finance.")
+    st.warning("No stock data could be fetched. Please check your internet connection or upload a pre-downloaded CSV.")
 else:
     st.dataframe(df.set_index("Ticker"), width="stretch")
 
@@ -188,7 +183,7 @@ if not df.empty:
     with col2:
         st.download_button("📊 Download as Excel", data=excel_bytes, file_name="nifty50_metrics.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", width="stretch")
 
-# Plotting section
+# Plotting
 st.subheader("📈 Visualize Metrics")
 numeric_cols = ["Return 1Y %","Return 2Y %","Return 5Y %","Volatility %","Beta","R²"]
 metric_choice = st.selectbox("Choose metric to plot", numeric_cols)
